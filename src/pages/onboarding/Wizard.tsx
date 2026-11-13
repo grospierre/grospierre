@@ -1,72 +1,79 @@
 import { useEffect, useState } from 'react'
 import { WizardShell } from '../../wizard/WizardShell'
+import { ChecklistHome } from '../../wizard/ChecklistHome'
+import { AIBubble } from '../../wizard/AIBubble'
 import { STEPS } from '../../wizard/steps'
-import { Summary } from '../../wizard/Summary'
-import { EMPTY_ANSWERS, type Answers } from '../../wizard/types'
-import { overallProgress } from '../../wizard/sections'
-import { MagentaButton, Button } from '../../components/ui/Button'
+import { computePercent } from '../../wizard/progress'
+import { EMPTY_STATE, type WizardState } from '../../wizard/types'
+import { Button, MagentaButton } from '../../components/ui/Button'
 
-const STORAGE_KEY = 'sunday_wizard_v1'
-const TOTAL_STEPS = STEPS.length + 1
+const STORAGE_KEY = 'sunday_wizard_v2'
 
 export default function Wizard() {
-  const [stepIndex, setStepIndex] = useState(0)
-  const [answers, setAnswers] = useState<Answers>(() => {
+  const [state, setState] = useState<WizardState>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
-      if (raw) return { ...EMPTY_ANSWERS, ...JSON.parse(raw) }
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        return { ...EMPTY_STATE, ...parsed, answers: { ...EMPTY_STATE.answers, ...parsed.answers } }
+      }
     } catch {
       // ignore
     }
-    return EMPTY_ANSWERS
+    return EMPTY_STATE
   })
+  const [activeStepId, setActiveStepId] = useState<string | null>(null)
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(answers))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
     } catch {
       // storage unavailable: prototype continues without persisting
     }
-  }, [answers])
+  }, [state])
 
-  function set(patch: Partial<Answers>) {
-    setAnswers((a) => ({ ...a, ...patch }))
+  function set(patch: Partial<WizardState['answers']>) {
+    setState((s) => ({ ...s, answers: { ...s.answers, ...patch } }))
   }
 
-  function jumpToStep(stepId: string) {
-    const idx = STEPS.findIndex((s) => s.id === stepId)
-    if (idx >= 0) setStepIndex(idx)
+  function openStep(stepId: string) {
+    setActiveStepId(stepId)
   }
 
-  const onSummary = stepIndex >= STEPS.length
-  const current = STEPS[stepIndex]
-  const percent = overallProgress(answers)
-  const sectionLabel = onSummary ? 'Summary' : current.section
+  function validateAndClose() {
+    if (!activeStepId) return
+    setState((s) => ({
+      ...s,
+      completedSteps: s.completedSteps.includes(activeStepId) ? s.completedSteps : [...s.completedSteps, activeStepId],
+    }))
+    setActiveStepId(null)
+  }
 
-  const footer = stepIndex === 0 ? (
-    <div className="ml-auto">
-      <MagentaButton onClick={() => setStepIndex(1)}>Get started</MagentaButton>
-    </div>
-  ) : (
-    <>
-      <Button onClick={() => setStepIndex((i) => Math.max(0, i - 1))}>Back</Button>
-      {!onSummary && (
-        <MagentaButton onClick={() => setStepIndex((i) => Math.min(TOTAL_STEPS - 1, i + 1))}>
-          Next
-        </MagentaButton>
-      )}
-    </>
-  )
+  const percent = computePercent(state.completedSteps, state.answers)
+  const activeStep = STEPS.find((s) => s.id === activeStepId)
 
   return (
-    <WizardShell
-      sectionLabel={sectionLabel}
-      stepNumber={stepIndex + 1}
-      totalSteps={TOTAL_STEPS}
-      percent={percent}
-      footer={footer}
-    >
-      {onSummary ? <Summary a={answers} onJump={jumpToStep} /> : current.render(answers, set)}
-    </WizardShell>
+    <>
+      <WizardShell
+        percent={percent}
+        footer={
+          activeStep ? (
+            <>
+              <Button onClick={() => setActiveStepId(null)}>Back to checklist</Button>
+              <MagentaButton onClick={validateAndClose}>
+                {state.completedSteps.includes(activeStep.id) ? 'Save changes' : 'Validate step'}
+              </MagentaButton>
+            </>
+          ) : undefined
+        }
+      >
+        {activeStep ? (
+          activeStep.render(state.answers, set)
+        ) : (
+          <ChecklistHome a={state.answers} completedSteps={state.completedSteps} onOpen={openStep} />
+        )}
+      </WizardShell>
+      <AIBubble />
+    </>
   )
 }
